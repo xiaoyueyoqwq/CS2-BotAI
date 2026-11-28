@@ -44,7 +44,7 @@ This fork restores module-level patch toggles. Create or edit
 - `Awareness`: superhuman perception and global hearing.
 - `BombInfo`: global C4 pickup/beep/site knowledge.
 - `CombatForce`: forced firing, spraying, aggressive reload behavior and fixed dodge outcomes.
-- `Movement`, `VisionAttention`, `BombBehavior`, `StateMachine`: movement, attention, bomblogic, and state-machine fixes.
+- `Movement`, `VisionAttention`, `BombBehavior`, `StateMachine`: movement, attention, bomb logic, and state-machine fixes.
 
 `DisabledPatches` can list individual patch names to skip in addition to the
 module switches. Memory patches are applied only when the plugin loads; restart

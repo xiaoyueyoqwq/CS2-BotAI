@@ -1,2 +1,7 @@
 bin/
 obj/
+.codex/
+.claude/
+.devin/
+.cursor/
+.agents/
