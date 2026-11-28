@@ -12,15 +12,24 @@ namespace BotAI;
 internal sealed record PatchInfo(string Name, MemoryPatch Site, byte[] OriginalBytes);
 
 [MinimumApiVersion(380)]
-public class BotAI : BasePlugin
+public class BotAI : BasePlugin, IPluginConfig<BotAIConfig>
 {
     public override string ModuleName => "Bot AI - Patches";
-    public override string ModuleVersion => "1.9.1";
+    public override string ModuleVersion => "1.9.1+fork.1";
     public override string ModuleAuthor => "K4ryuu & Austin (updated by ed0ard & XBribo & unicbm & Misaka17032 & AmagiReina)";
     public override string ModuleDescription =>
         "Improve and fix bots' behavior comprehensively";
 
     private readonly List<PatchInfo> _appliedPatches = [];
+
+    public BotAIConfig Config { get; set; } = new();
+
+    public void OnConfigParsed(BotAIConfig config)
+    {
+        Config = config ?? new BotAIConfig();
+        Config.Modules ??= new ModuleToggles();
+        Config.DisabledPatches ??= [];
+    }
 
     public override void Load(bool hotReload)
     {
@@ -28,9 +37,12 @@ public class BotAI : BasePlugin
         string platform = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsLinux() ? "linux"
             : throw new PlatformNotSupportedException("BotAI requires Windows or Linux.");
         var (offsets, patches) = Gamedata.Load(Path.Combine(ModuleDirectory, "gamedata.json"), platform);
+        var disabledPatches = ResolveDisabledPatches(patches.Select(patch => patch.Name));
+        var enabledPatches = patches.Where(patch => !disabledPatches.Contains(patch.Name)).ToArray();
+        var skippedPatches = patches.Count - enabledPatches.Length;
         try
         {
-            ApplyPatches(patches);
+            ApplyPatches(enabledPatches);
             if (_appliedPatches.Exists(patch => patch.Name == "GameState_Reset"))
             {
                 RegisterEventHandler<EventPlayerSpawn>((ev, _) =>
@@ -39,7 +51,8 @@ public class BotAI : BasePlugin
                     return HookResult.Continue;
                 });
             }
-            Logger.LogInformation("Applied {Applied}/{Total} patches.", _appliedPatches.Count, patches.Count);
+            Logger.LogInformation("Applied {Applied}/{Total} enabled patches ({Skipped} patches skipped by config).",
+                _appliedPatches.Count, enabledPatches.Length, skippedPatches);
         }
         catch
         {
@@ -52,6 +65,64 @@ public class BotAI : BasePlugin
     {
         Logger.LogInformation("Bot AI Patches unloading...");
         RestoreAppliedPatches();
+    }
+
+    /// <summary>
+    /// Builds the effective skip set from module toggles, the legacy
+    /// CasualAwareness switch and the explicit DisabledPatches list.
+    /// Unknown names in DisabledPatches are reported (typo protection).
+    /// </summary>
+    private HashSet<string> ResolveDisabledPatches(IEnumerable<string> availablePatchNames)
+    {
+        var available = availablePatchNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var disabled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void AddCategory(string category, string source)
+        {
+            if (!BotAIPatchCategories.All.TryGetValue(category, out var patches)) return;
+            var matched = 0;
+            foreach (var name in patches)
+            {
+                if (!available.Contains(name)) continue;
+                disabled.Add(name);
+                matched++;
+            }
+
+            if (matched > 0)
+                Logger.LogInformation("Module '{Category}' disabled via {Source} ({Count} patches).", category, source, matched);
+        }
+
+        // Legacy switch wins over Modules.Awareness when explicitly present.
+        if (Config.CasualAwareness.HasValue)
+        {
+            if (Config.CasualAwareness.Value)
+                AddCategory("Awareness", "CasualAwareness=true");
+        }
+        else if (!Config.Modules.Awareness)
+        {
+            AddCategory("Awareness", "Modules.Awareness=false");
+        }
+
+        if (!Config.Modules.BombInfo) AddCategory("BombInfo", "Modules.BombInfo=false");
+        if (!Config.Modules.CombatForce) AddCategory("CombatForce", "Modules.CombatForce=false");
+        if (!Config.Modules.Movement) AddCategory("Movement", "Modules.Movement=false");
+        if (!Config.Modules.VisionAttention) AddCategory("VisionAttention", "Modules.VisionAttention=false");
+        if (!Config.Modules.BombBehavior) AddCategory("BombBehavior", "Modules.BombBehavior=false");
+        if (!Config.Modules.StateMachine) AddCategory("StateMachine", "Modules.StateMachine=false");
+
+        foreach (var name in Config.DisabledPatches)
+        {
+            if (string.IsNullOrWhiteSpace(name)) continue;
+            if (!available.Contains(name))
+            {
+                Logger.LogWarning("DisabledPatches: '{Patch}' does not match any known patch name (typo?).", name);
+                continue;
+            }
+
+            disabled.Add(name);
+        }
+
+        return disabled;
     }
 
     private void ApplyPatches(IReadOnlyList<PatchDefinition> definitions)
